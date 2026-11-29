@@ -75,11 +75,12 @@ export async function showCostDashboard(ctx: ExtensionCommandContext, signal: Ab
   const title = "Subagent router · Cost dashboard";
   const summary = [
     "Forward-only · routed foreground subagents and briefs · USD",
-    `Estimated savings: ${money(overall)} across ${eligible}/${rows.length} recorded sessions`,
+    `Estimated savings vs. worker defaults: ${overall === undefined ? "unavailable" : money(overall)} across ${eligible}/${rows.length} recorded sessions`,
     `Average per eligible session: ${money(average)}`,
     discoveryFailed ? "Saved-session discovery unavailable · current session only" : `Current + up to ${scanLimit} recent saved sessions (Pi activity order)`,
     `Default store: ${scanned} other files read / ${skipped} skipped / ${discovered} listed`,
   ].join("\n");
+  const baselineLabels = { "native-unrouted": "unrouted native worker", "brief-default": "default brief worker" };
   const details = rows.map((row) => {
     const [sessionId]: [string, string] = JSON.parse(row.key);
     const label = `${row.timestamp.slice(0, 16).replace("T", " ")} UTC · ${sessionId.slice(0, 8)}${row.key === currentKey ? " · current" : ""}`;
@@ -87,7 +88,8 @@ export async function showCostDashboard(ctx: ExtensionCommandContext, signal: Ab
       `${row.collected} collected / ${row.legacy} legacy / ${row.unresolved} unresolved / ${row.rejected} rejected`,
       `Pi-reported spend (collected workers only): ${money(row.total?.cost)}`,
       `Tokens (collected workers): ${row.total ? tokens(row.total) : "unknown"}`,
-      row.baseline ? `Baseline: ${row.baseline.model} ${money(row.baseline.cost)}\nSavings: ${money(row.savings)}` : "Savings unavailable: incomplete coverage or pricing",
+      row.baseline ? `Baseline (${row.baseline.comparisons.map((kind) => baselineLabels[kind]).join(" + ")}): ${money(row.baseline.cost)}\n` +
+        `Default models: ${row.baseline.models.join(", ")}\nSavings: ${money(row.savings)}` : "Savings unavailable: incomplete coverage, attribution, or baseline pricing",
     ].join("\n");
     const models = row.attribution.map(({ model, usage, rates }) => ({
       value: model, label: model, description: money(usage.cost),
@@ -98,7 +100,7 @@ export async function showCostDashboard(ctx: ExtensionCommandContext, signal: Ab
       models.push({ value: "unattributed", label: "Unattributed workers", description: money(row.unattributed.cost),
         preview: `${money(row.unattributed.cost)} Pi-reported\n${tokens(row.unattributed)}` });
     }
-    return { value: row.key, label, description: `${row.requests} requests · savings ${money(row.savings)}`, preview: report, models };
+    return { value: row.key, label, description: `${row.requests} requests · savings ${row.savings === undefined ? "unavailable" : money(row.savings)}`, preview: report, models };
   });
   if (ctx.mode !== "tui") {
     const reports = details.map(({ label, preview, models }) => [label, preview, ...models.map((model) => `${model.label}: ${model.preview}`)].join("\n"));
