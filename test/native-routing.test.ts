@@ -243,6 +243,20 @@ test.each([
   expect(getAllTools).not.toHaveBeenCalled();
 });
 
+test.each([
+  ["action", { action: "list" }], ["workflow", { workflow: "review" }], ["tasks", { tasks: [] }], ["chain", { chain: [] }],
+  ["mixed selector and launch", { action: "run", agent: false, task: " " }],
+] as const)("records native selector %s as not applicable before launch validation", async (_name, patch) => {
+  const fixture = await setup();
+  const input = { ...nativeCall, ...patch };
+  expect(await fixture.call(input)).toEqual(input);
+  expect(preview).not.toHaveBeenCalled();
+  expect(fixture.getAllTools).not.toHaveBeenCalled();
+  expect(decisionsOf(fixture)).toEqual([expect.objectContaining({
+    outcome: "skipped", reason: "not_applicable", detail: Object.keys(patch)[0], attempts: [],
+  })]);
+});
+
 test.each([{ toolName: "read" }, { parentToolCallId: "codemode" }])("ignores unrelated or nested calls: %j", async (patch) => {
   const { call, getAllTools } = await setup();
   expect(await call(nativeCall, patch)).toEqual(nativeCall);
@@ -874,7 +888,6 @@ const skipCases: Array<[string, string, string | undefined, (fixture: Fixture) =
   ["invalid_params", "agent and label", "agent, label", () => ({ ...nativeCall, agent: false, label: 5 })],
   ["invalid_params", "task and async", "task, async", () => ({ agent: "custom-persona", task: " ", async: "yes" })],
   ["explicit_model", "model", "model, cwd", () => ({ ...nativeCall, model: "demo/explicit:high", cwd: "/elsewhere" })],
-  ["deliberate_params", "workflow", "workflow, worktree", () => ({ ...nativeCall, workflow: true, worktree: true, priority: "high" })],
   ["aborted", "session", undefined, ({ controller }) => { controller.abort(); }],
   ["config_unavailable", "invalid JSON", undefined, ({ write, configFile }) => write(configFile, "invalid JSON")],
   ["routing_disabled", "disabled", undefined, ({ write, configFile, config }) => write(configFile, { ...config, enabled: false })],

@@ -29,6 +29,10 @@ const skipReasons: Record<RecordedSkipReason, { why: string; fix: string }> = {
     why: "pi-subagents' extension config sets a default worktree, so launch placement stays native.",
     fix: "Remove `worktree` from the pi-subagents extension config.json to allow routing.",
   },
+  not_applicable: {
+    why: "The call uses native mode selector(s) {detail}, not a plain agent launch.",
+    fix: "None needed; pi-subagents handles this call unchanged.",
+  },
   invalid_params: {
     why: "The call's {detail} parameter(s) were missing or had the wrong type.",
     fix: "None needed; pi-subagents validates and reports the call.",
