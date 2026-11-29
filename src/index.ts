@@ -108,7 +108,7 @@ function childFailure(response: SubagentDelegationResponse, agent: string, model
 
 export default function router(pi: ExtensionAPI) {
   const session = new AbortController();
-  registerNativeRouting(pi, configFile, session.signal);
+  const snapshotBriefBaseline = registerNativeRouting(pi, configFile, session.signal);
   pi.on("session_shutdown", () => { session.abort(); });
   pi.on("session_start", async (_event, ctx) => {
     if (!ctx.hasUI) return;
@@ -131,21 +131,24 @@ export default function router(pi: ExtensionAPI) {
     const requestId = randomUUID();
     const sessionKey = runSessionKey(ctx.sessionManager);
     const parentFile = ctx.sessionManager.getSessionFile();
-    const receipt: RunReceipt = { requestId, sessionKey, agent, route, backend, requested, status: "submitted" };
-    pi.appendEntry(runEntryType, receipt);
-    const response = await launch(pi.events, {
+    const request: SubagentDelegationRequest = {
       requestId, ownerRunId: randomUUID(), nodeId: "router",
       agent, task, context: "fresh", cwd: ctx.cwd, model, thinking,
       timeoutMs: maxDelegationTimeoutMs,
       toolBudget: { hard: 0, block: "*" },
       intercomBridge,
       result: { kind: "text" },
-    }, signal);
+    };
+    const baseline = sessionKey ? await snapshotBriefBaseline(ctx, request) : undefined;
+    signal.throwIfAborted();
+    const receipt: RunReceipt = { requestId, sessionKey, agent, route, backend, requested, status: "submitted" };
+    pi.appendEntry(runEntryType, receipt);
+    const response = await launch(pi.events, request, signal);
     const usage = response.status !== "invalid_request" && sessionKey && response.runId ? reportedRunUsage(response.usage) : undefined;
     const effective = response.status === "invalid_request" ? {} : {
       agent: response.agent ?? agent, runId: response.runId, model: response.model, thinking: response.thinking,
       usage,
-      costAccounting: usage ? { version: 1 as const, evidence: await captureChildCost(ctx, defaultChildSessionFile(parentFile, response.runId), response) } : undefined,
+      costAccounting: usage ? { version: 1 as const, baseline, evidence: await captureChildCost(ctx, defaultChildSessionFile(parentFile, response.runId), response) } : undefined,
     };
     if (sessionKey === runSessionKey(ctx.sessionManager)) {
       pi.appendEntry<RunReceipt>(runEntryType, { ...receipt, ...effective, status: response.status });

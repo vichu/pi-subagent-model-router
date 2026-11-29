@@ -1,7 +1,7 @@
 import type { ExtensionCommandContext, SessionEntry } from "@earendil-works/pi-coding-agent";
 import type { SubagentDelegationUsage } from "pi-subagents/delegation";
 import { pickConfigItem } from "./config-picker.ts";
-import type { CostEvidence } from "./cost-accounting.ts";
+import type { CostBaseline, CostEvidence } from "./cost-accounting.ts";
 import type { ModelChoice } from "./config.ts";
 
 export const runEntryType = "pi-subagent-model-router:run:v1";
@@ -21,7 +21,7 @@ export type RunReceipt = {
   thinking?: string;
   usage?: RunUsage;
   // Marks forward-only accounting even when child attribution is unavailable.
-  costAccounting?: { version: 1; evidence?: CostEvidence };
+  costAccounting?: { version: 1; evidence?: CostEvidence; baseline?: CostBaseline };
 };
 
 export type RunUsage = Pick<SubagentDelegationUsage, "input" | "output" | "cacheRead" | "cacheWrite" | "cost">;

@@ -30,7 +30,9 @@ const rates = { input: 2, output: 4, cacheRead: 1, cacheWrite: 3 };
 const usage = { input: 1e6, output: 1e6, cacheRead: 1e6, cacheWrite: 1e6, cost: 11 };
 const makeReceipts = (sessionId: string, verified: boolean) => ["submitted", "completed"].map((status) => ({
   type: "custom", customType: runEntryType, id: status, data: { requestId: sessionId, sessionKey: key(sessionId), status,
-    ...(status === "completed" ? { usage, runId: `${sessionId}-run`, costAccounting: verified ? { version: 1, evidence: { models: [{ model: "demo/used", usage, rates }] } } : undefined } : {}) },
+    ...(status === "completed" ? { usage, runId: `${sessionId}-run`, costAccounting: verified ? {
+      version: 1, baseline: { kind: "native-unrouted", model: "demo/default", rates }, evidence: { models: [{ model: "demo/used", usage, rates }] },
+    } : undefined } : {}) },
 }));
 test("showCostDashboard does not count a file truncated during the read", async () => {
   const path = "/truncated.jsonl";
@@ -97,7 +99,8 @@ test("showCostDashboard scans saved files, reports exclusions and shows historic
   await showCostDashboard(ctx, new AbortController().signal);
   const [report] = select.mock.calls[0];
   expect(report).toContain("Forward-only · routed foreground subagents and briefs");
-  expect(report).toContain("Estimated savings: −$1.0000 across 1/3 recorded sessions");
+  expect(report).toContain("Estimated savings vs. worker defaults: −$1.0000 across 1/3 recorded sessions");
+  expect(report).toContain("Baseline (unrouted native worker): $10.000\nDefault models: demo/default\nSavings: −$1.0000");
   expect(report).toContain("Average per eligible session: −$1.0000");
   expect(report).toContain("2 other files read / 6 skipped / 9 listed");
   expect(report).toContain("demo/used: $11.000 Pi-reported");
@@ -112,7 +115,7 @@ test("showCostDashboard handles unavailable discovery or identity and dismisses 
   const signal = new AbortController();
   const discover = list().mockRejectedValue(new Error("unavailable"));
   await showCostDashboard(ctx, signal.signal);
-  expect(select.mock.calls[0][0]).toContain("Estimated savings: unknown across 0/0 recorded sessions");
+  expect(select.mock.calls[0][0]).toContain("Estimated savings vs. worker defaults: unavailable across 0/0 recorded sessions");
   expect(select.mock.calls[0][0]).toContain("Saved-session discovery unavailable");
   signal.abort();
   await showCostDashboard(ctx, signal.signal);

@@ -219,7 +219,7 @@ test("shows one persisted row per request, including reported effective settings
   expect(JSON.stringify(appendEntry.mock.calls)).not.toMatch(/Summarize this|private output|turns/);
 });
 
-test("persists reconciled child pricing after delegation and attributes it in the dashboard", async () => {
+test("persists reconciled brief pricing but withholds savings without a verified default", async () => {
   const dir = await mkdtemp(join(tmpdir(), "router-accounting-"));
   const discover = vi.spyOn(SessionManager, "listAll").mockResolvedValue([]);
   try {
@@ -240,13 +240,13 @@ test("persists reconciled child pricing after delegation and attributes it in th
       ...req, status: "completed", runId, model: "demo/real", usage: { ...counters, cost: 4.5, turns: 1 }, result: { kind: "text", text: "private output" },
     }));
     await run(args, undefined, { find: vi.fn().mockReturnValue({ cost }) });
-    expect(appendEntry.mock.lastCall?.[1].costAccounting).toEqual({ version: 1, evidence: { models: [{ model: "demo/real", usage: { ...counters, cost: 4.5 }, rates: cost }] } });
+    expect(appendEntry.mock.lastCall?.[1].costAccounting).toEqual({ version: 1, baseline: undefined, evidence: { models: [{ model: "demo/real", usage: { ...counters, cost: 4.5 }, rates: cost }] } });
     await rm(child);
     expect(JSON.stringify(appendEntry.mock.calls)).not.toMatch(/Summarize this|private output/);
     select.mockResolvedValueOnce("Cost dashboard");
     await open();
     expect(select.mock.calls.at(-2)?.[0]).toContain("demo/real: $4.5000 Pi-reported");
-    expect(select.mock.calls.at(-2)?.[0]).toContain("Estimated savings: $0.0000 across 1/1 recorded sessions");
+    expect(select.mock.calls.at(-2)?.[0]).toContain("Estimated savings vs. worker defaults: unavailable across 0/1 recorded sessions");
   } finally {
     discover.mockRestore();
     await rm(dir, { recursive: true, force: true });

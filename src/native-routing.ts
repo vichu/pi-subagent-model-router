@@ -6,8 +6,11 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
 import { CONFIG_DIR_NAME, getAgentDir, parseFrontmatter, type ExtensionAPI, type ExtensionContext, type ToolCallEvent } from "@earendil-works/pi-coding-agent";
+import type { SubagentDelegationRequest } from "pi-subagents/delegation";
+import type { SubagentLaunchContract, SubagentLaunchContractInput } from "pi-subagents/preflight";
 import type { Details, SingleResult } from "pi-subagents/shared-types";
 import { parseConfig, type RouterConfig } from "./config.ts";
+import { snapshotWorkerBaseline, type CostBaseline } from "./cost-accounting.ts";
 import { captureChildCost } from "./cost-dashboard.ts";
 import { decisionLabel, type DecisionRecord, decisionStatusText, routerVersion, taskSummary } from "./decisions.ts";
 import { decisionEntryType, reportedRunUsage, type RunReceipt, runEntryType, runSessionKey } from "./history.ts";
@@ -159,10 +162,59 @@ type DecisionTrace = {
 const skip = (reason: RoutingSkipReason, detail?: string): HookResult => ({ outcome: "skipped", reason, detail });
 const errorDiagnostic = (diagnostics: readonly { severity: string }[]) => diagnostics.some(({ severity }) => severity === "error");
 
-function expandNativeAgentDir(home: string, configuredDir: string | undefined) {
-  if (!configuredDir) return join(home, CONFIG_DIR_NAME, "agent");
+function unmodeledContractIssue(contract: SubagentLaunchContract) {
+  if (contract.model) return "explicit_model";
+  if (contract.thinkingCeiling) return "thinking_ceiling";
+  if (contract.agent.shadowedCandidates.length) return "shadowed_agent";
+  if (errorDiagnostic(contract.diagnostics)) return "diagnostic_error";
+}
+
+function agentModelPin(contract: SubagentLaunchContract) {
+  const { frontmatter } = parseFrontmatter(readFileSync(contract.agent.filePath, "utf8"));
+  const runner: unknown = frontmatter.runner;
+  if (runner !== undefined && (!isRecord(runner) || runner.type !== "pi")) return "runner";
+  return ["model", "machine", "launcher", "fast"].find((key) => Object.hasOwn(frontmatter, key));
+}
+
+function preflightInput(pi: ExtensionAPI, ctx: ExtensionContext, agent: string, task: string): SubagentLaunchContractInput {
+  const registry = ctx.modelRegistry;
+  return {
+    agent, task, cwd: ctx.cwd, projectTrusted: ctx.isProjectTrusted(), preferredProvider: ctx.model?.provider,
+    parentSessionId: ctx.sessionManager.getSessionId(), parentSessionFile: ctx.sessionManager.getSessionFile(),
+    parentLeafId: ctx.sessionManager.getLeafId(), availableModels: registry.getAvailable(),
+    knownProviders: () => registry.getAll().map(({ provider }) => provider), runtimeSnapshotHost: pi,
+  };
+}
+
+function expandNativeAgentDir(home: string, configuredDir: string | undefined, configDir = CONFIG_DIR_NAME) {
+  if (!configuredDir) return join(home, configDir, "agent");
   if (configuredDir === "~") return home;
   return /^~[\\/]/.test(configuredDir) ? join(home, configuredDir.slice(2)) : configuredDir;
+}
+
+function watchdogAllowsBaseline(cwd: string) {
+  try {
+    // Foreground applyWatchdogLaunchRules resolves user + exact effective cwd settings,
+    // without a trust check or a session override. Do not attempt to merge or match rules.
+    const home = process.env.HOME || process.env.USERPROFILE || homedir();
+    const paths = new Set([join(getAgentDir(), "settings.json")]);
+    for (const configDir of [CONFIG_DIR_NAME, ".pi"]) {
+      paths.add(join(expandNativeAgentDir(home, process.env.PI_CODING_AGENT_DIR, configDir), "settings.json"));
+      paths.add(join(cwd, configDir, "settings.json"));
+    }
+    return [...paths].every((path) => {
+      const { subagents } = readSettings(path);
+      if (subagents === undefined) return true;
+      if (!isRecord(subagents)) return false;
+      const { watchdog } = subagents;
+      if (watchdog === undefined) return true;
+      if (!isRecord(watchdog)) return false;
+      const { rules } = watchdog;
+      return rules === undefined || (isRecord(rules) && (rules.action === undefined || rules.action === "warn"));
+    });
+  } catch {
+    return false; // Unverified policy only disables savings capture.
+  }
 }
 
 export function registerNativeRouting(pi: ExtensionAPI, configFile: URL, session: AbortSignal) {
@@ -173,7 +225,7 @@ export function registerNativeRouting(pi: ExtensionAPI, configFile: URL, session
   let incompatibilityReported = false;
   let unrecognizedKeysReported = false;
   // Submitted receipts wait for a terminal foreground result so that unfinished runs leave no unresolved receipt.
-  const routedCalls = new Map<string, RunReceipt>();
+  const routedCalls = new Map<string, { submitted: RunReceipt; baseline?: CostBaseline }>();
   session.addEventListener("abort", () => routedCalls.clear(), { once: true });
 
   async function routeCall(event: ToolCallEvent, ctx: ExtensionContext, signal: AbortSignal, trace: DecisionTrace): Promise<HookResult> {
@@ -240,27 +292,16 @@ export function registerNativeRouting(pi: ExtensionAPI, configFile: URL, session
     if (initialConflict) return initialConflict;
 
     const registry = ctx.modelRegistry;
-    const availableModels = registry.getAvailable();
-    const lookup = {
-      agent, task, cwd: ctx.cwd, projectTrusted, preferredProvider: ctx.model?.provider,
-      parentSessionId: sessionId, parentSessionFile: ctx.sessionManager.getSessionFile(),
-      parentLeafId: ctx.sessionManager.getLeafId(), availableModels,
-      knownProviders: () => registry.getAll().map(({ provider }) => provider), runtimeSnapshotHost: pi,
-    };
     // With no parent model passed, a configured model does not look like inheritance.
     trace.step = "baseline_preflight";
+    const lookup = preflightInput(pi, ctx, agent, task);
     const baseline = await resolveSubagentLaunchContract(lookup);
     if (!baseline.ok) return skip("baseline_contract", `preflight_failed:${baseline.code}`);
     const { contract } = baseline;
-    if (contract.model) return skip("baseline_contract", "explicit_model");
-    if (contract.thinkingCeiling) return skip("baseline_contract", "thinking_ceiling");
-    if (contract.agent.shadowedCandidates.length) return skip("baseline_contract", "shadowed_agent");
-    if (errorDiagnostic(contract.diagnostics)) return skip("baseline_contract", "diagnostic_error");
+    const contractIssue = unmodeledContractIssue(contract);
+    if (contractIssue) return skip("baseline_contract", contractIssue);
     trace.step = "agent_definition";
-    const { frontmatter } = parseFrontmatter(readFileSync(contract.agent.filePath, "utf8"));
-    const runner: unknown = frontmatter.runner;
-    if (runner !== undefined && (!isRecord(runner) || runner.type !== "pi")) return skip("agent_pins_model", "runner");
-    const pinnedKey = ["model", "machine", "launcher", "fast"].find((key) => Object.hasOwn(frontmatter, key));
+    const pinnedKey = agentModelPin(contract);
     if (pinnedKey) return skip("agent_pins_model", pinnedKey);
 
     trace.step = "routing";
@@ -286,7 +327,11 @@ export function registerNativeRouting(pi: ExtensionAPI, configFile: URL, session
     input.model = override;
     if (trace.sessionKey) {
       trace.requestId = randomUUID();
-      routedCalls.set(event.toolCallId, { requestId: trace.requestId, sessionKey: trace.sessionKey, agent, route: route ?? "base fallback", backend, requested: target, status: "submitted" });
+      routedCalls.set(event.toolCallId, {
+        submitted: { requestId: trace.requestId, sessionKey: trace.sessionKey, agent, route: route ?? "base fallback", backend, requested: target, status: "submitted" },
+        // Native runSinglePath inherits the live parent model when the verified Pi agent has no model.
+        baseline: watchdogAllowsBaseline(ctx.cwd) ? snapshotWorkerBaseline(ctx, "native-unrouted") : undefined,
+      });
     }
     return { outcome: route ? "routed" : "fallback" };
   }
@@ -415,19 +460,39 @@ export function registerNativeRouting(pi: ExtensionAPI, configFile: URL, session
   });
   // Pi emits this for every finalized call, including blocked or aborted ones that skip tool_result.
   pi.on("tool_execution_end", async (event, ctx) => {
-    const submitted = routedCalls.get(event.toolCallId);
-    if (!submitted) return;
+    const pending = routedCalls.get(event.toolCallId);
+    if (!pending) return;
+    const { submitted, baseline } = pending;
     routedCalls.delete(event.toolCallId);
     const run = terminalForegroundRun(event.result);
     if (!run) return;
     const { runId, details, child } = run;
     const status = nativeRunStatus(details, child, event.isError);
     const usage = reportedRunUsage(child.usage);
-    const costAccounting = usage ? { version: 1 as const, evidence: await captureChildCost(ctx, child.sessionFile, { status, usage: child.usage }) } : undefined;
+    const costAccounting = usage ? { version: 1 as const, baseline, evidence: await captureChildCost(ctx, child.sessionFile, { status, usage: child.usage }) } : undefined;
     if (submitted.sessionKey !== runSessionKey(ctx.sessionManager)) return;
     pi.appendEntry(runEntryType, submitted);
     pi.appendEntry<RunReceipt>(runEntryType, {
       ...submitted, agent: child.agent ?? submitted.agent, runId, model: child.model, thinking: child.thinking, usage, costAccounting, status,
     });
   });
+
+  return async function snapshotBriefBaseline(ctx: ExtensionContext, { agent, task, context, intercomBridge, thinking }: Pick<SubagentDelegationRequest, "agent" | "task" | "context" | "intercomBridge" | "thinking">) {
+    try {
+      if (inChildRuntime() || configuredPlacement || !ctx.model) return;
+      const apis = await nativeApis(pi, {});
+      if (!apis) return;
+      const sessionId = ctx.sessionManager.getSessionId();
+      if (!sessionId) return;
+      const conflict = () => settingsConflictPath(agentDirs, ctx.cwd, ctx.isProjectTrusted()) || hasNativePlacementConfig(agentDirs) ||
+        ctx.scopedModels.length || apis.resolveCurrentSubagentCapabilityCeiling(sessionId);
+      if (conflict()) return;
+      // Structured delegation feeds the same runSinglePath. Verify model omission would inherit, not select a pin.
+      const baseline = await apis.resolveSubagentLaunchContract({ ...preflightInput(pi, ctx, agent, task), context, intercomBridge, thinking });
+      if (!baseline.ok || unmodeledContractIssue(baseline.contract) || agentModelPin(baseline.contract) || conflict() || !watchdogAllowsBaseline(ctx.cwd)) return;
+      return snapshotWorkerBaseline(ctx, "brief-default", thinking);
+    } catch {
+      return undefined; // A missing comparison must not prevent the explicit brief launch.
+    }
+  };
 }
