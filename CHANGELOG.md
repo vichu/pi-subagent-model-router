@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.5] - 2026-11-27
+
+### Added
+
+- Track per-run worker cost savings using default model pricing, including cached-token pricing. Runs without a baseline retain the legacy savings behavior. ([#29](https://github.com/vichu/pi-subagent-model-router/pull/29))
+
+### Changed
+
+- Document how to install and update the router with Pi's package commands. ([#28](https://github.com/vichu/pi-subagent-model-router/pull/28))
+
 ## [0.5.4] - 2026-11-26
 
 ### Added
