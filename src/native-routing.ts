@@ -139,7 +139,7 @@ export type RoutingOutcome = "routed" | "fallback" | "skipped" | "error";
 // Why the hook left a `subagent` call unchanged. Every early return of the hook maps to one reason.
 // not_subagent_tool, nested_call, and child_runtime are never recorded as decisions.
 export type RoutingSkipReason =
-  | "not_subagent_tool" | "nested_call" | "child_runtime" | "native_placement_config" | "invalid_params" | "explicit_model"
+  | "not_subagent_tool" | "nested_call" | "child_runtime" | "native_placement_config" | "not_applicable" | "invalid_params" | "explicit_model"
   | "deliberate_params" | "aborted" | "config_unavailable" | "routing_disabled" | "unrecognized_params" | "pi_subagents_incompatible"
   | "settings_conflict" | "scoped_models" | "capability_ceiling" | "baseline_contract" | "agent_pins_model" | "worker_model_unusable"
   | "candidate_contract_mismatch";
@@ -233,6 +233,9 @@ export function registerNativeRouting(pi: ExtensionAPI, configFile: URL, session
     trace.sessionKey = runSessionKey(ctx.sessionManager);
     if (configuredPlacement) return skip("native_placement_config");
     const input = event.input as Record<string, unknown>;
+    const nativeModeSelectors = ["action", "workflow", "tasks", "chain"];
+    const selectedModes = nativeModeSelectors.filter((key) => Object.hasOwn(input, key));
+    if (selectedModes.length) return skip("not_applicable", selectedModes.join(", "));
     const { agent, task, async, label, cwd } = input;
     const invalid = Object.entries({
       agent: typeof agent !== "string" || !agent.trim(), task: typeof task !== "string" || !task.trim(),

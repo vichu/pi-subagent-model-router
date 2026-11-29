@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Native `subagent` calls that use `action`, `workflow`, `tasks` or `chain` now bypass single-agent routing before launch validation and are logged as `not_applicable` instead of `invalid_params` or `deliberate_params`. ([#31](https://github.com/vichu/pi-subagent-model-router/pull/31))
+
 ## [0.5.5] - 2026-11-27
 
 ### Added
