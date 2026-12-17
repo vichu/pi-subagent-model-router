@@ -8,7 +8,7 @@ import type { ExtensionAPI, ExtensionContext, SessionEntry, ToolCallEvent, ToolE
 import type { resolveCurrentSubagentCapabilityCeiling } from "pi-subagents/capability-ceiling";
 import type { resolveSubagentLaunchContract } from "pi-subagents/preflight";
 import { afterEach, expect, test, vi } from "vitest";
-import { summarizeCosts } from "../src/cost-accounting.ts";
+import { costSession, costSessionStartEntryType, summarizeCosts } from "../src/cost-accounting.ts";
 import { type DecisionRecord, linkReceipts, readDecisions } from "../src/decisions.ts";
 import { decisionEntryType, type RunReceipt, runEntryType } from "../src/history.ts";
 import { registerNativeRouting } from "../src/native-routing.ts";
@@ -96,9 +96,9 @@ async function setup() {
   });
   const getHeader = vi.fn<() => { id: string; timestamp: string } | null>().mockReturnValue(header);
   const ctx = { cwd, isProjectTrusted: vi.fn().mockReturnValue(true), scopedModels: [] as unknown[],
-    model, modelRegistry: registry, ui: { setStatus: vi.fn(), notify: vi.fn() }, sessionManager: { getSessionId: () => "parent", getSessionFile: () => undefined, getLeafId: () => null, getHeader } };
+    model, modelRegistry: registry, ui: { setStatus: vi.fn(), notify: vi.fn() }, sessionManager: { getSessionId: () => "parent", getSessionFile: () => undefined, getLeafId: () => null, getHeader, getEntries: () => entries } };
   const register = () => registerNativeRouting({ on, getAllTools, getActiveTools, getThinkingLevel, appendEntry } as unknown as ExtensionAPI, pathToFileURL(configFile), controller.signal);
-  const snapshotBriefBaseline = register();
+  register();
   const hook = <T>(name: string) => on.mock.calls.findLast(([event]) => event === name)![1] as (event: T, ctx: ExtensionContext) => Promise<unknown>;
   const call = async (value: Record<string, unknown> = nativeCall, patch: Record<string, unknown> = {}, signal?: AbortSignal) => {
     const input = { ...value };
@@ -118,51 +118,8 @@ async function setup() {
     }, { ...ctx, signal } as unknown as ExtensionContext);
     return { result, promptGuidelines };
   };
-  return { dir, write, call, end, invokeCodemode, endTurn, start, getActiveTools, getThinkingLevel, entries, appendEntry, appendReceipt, appendDecision, getHeader, ctx, registry, model, getAllTools, controller, register, snapshotBriefBaseline, manifest, nativeManifest, preflightPath, ceilingPath, agentFile, configFile, config, response, userSettings, projectSettings, nativeConfig };
+  return { dir, write, call, end, invokeCodemode, endTurn, start, getActiveTools, getThinkingLevel, entries, appendEntry, appendReceipt, appendDecision, getHeader, ctx, registry, model, getAllTools, controller, register, manifest, nativeManifest, preflightPath, ceilingPath, agentFile, configFile, config, response, userSettings, projectSettings, nativeConfig };
 }
-
-const briefRequest = { agent: "delegate", task: "Offline brief", context: "fresh", thinking: "low", intercomBridge: { mode: "off" } } as const;
-
-test("snapshotBriefBaseline verifies the model-omitted launch in the active pi-subagents copy", async () => {
-  const { snapshotBriefBaseline, ctx, model } = await setup();
-  const cost = { input: 4, output: 8, cacheRead: 2, cacheWrite: 6 };
-  Object.assign(model, { cost });
-  expect(await snapshotBriefBaseline(ctx as unknown as ExtensionContext, briefRequest)).toEqual({ kind: "brief-default", model: "demo/routed", rates: cost });
-  expect(preview).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(briefRequest));
-  expect(preview.mock.calls[0][0]).not.toHaveProperty("model");
-});
-
-test.each([
-  ["child runtime", () => vi.stubEnv("PI_SUBAGENT_CHILD", "1")],
-  ["unidentified session", ({ ctx }: Awaited<ReturnType<typeof setup>>) => Object.assign(ctx.sessionManager, { getSessionId: () => undefined })],
-  ["incompatible tool", ({ getAllTools }: Awaited<ReturnType<typeof setup>>) => getAllTools.mockReturnValue([])],
-  ["model settings", (f: Awaited<ReturnType<typeof setup>>) => f.write(f.userSettings, { subagents: { defaultModel: "demo/other" } })],
-  ["placement", (f: Awaited<ReturnType<typeof setup>>) => f.write(f.nativeConfig, { worktree: true })],
-  ["scoped models", ({ ctx }: Awaited<ReturnType<typeof setup>>) => { ctx.scopedModels.push({ model: ctx.model }); }],
-  ["capability ceiling", () => ceiling.mockReturnValue({} as NonNullable<ReturnType<typeof ceiling>>)],
-  ["missing agent", () => preview.mockResolvedValue({ ok: false, code: "missing_agent", message: "absent", diagnostics: [] })],
-  ["pinned contract", (f: Awaited<ReturnType<typeof setup>>) => preview.mockResolvedValue(f.response({ model: "demo/other" }))],
-  ["pinned definition", (f: Awaited<ReturnType<typeof setup>>) => f.write(f.agentFile, "---\nname: delegate\nmodel: inherit\n---\nPinned")],
-  ["late conflict", (f: Awaited<ReturnType<typeof setup>>) => preview.mockImplementation(async () => {
-    await f.write(f.userSettings, { subagents: { defaultModel: "demo/other" } });
-    return f.response();
-  })],
-  ["preflight error", () => preview.mockRejectedValue(new Error("unavailable"))],
-] as const)("snapshotBriefBaseline leaves pricing unavailable for %s", async (_reason, prepare) => {
-  const fixture = await setup();
-  const { ctx, model, snapshotBriefBaseline } = fixture;
-  Object.assign(model, { cost: { input: 4, output: 8, cacheRead: 2, cacheWrite: 6 } });
-  await prepare(fixture);
-  expect(await snapshotBriefBaseline(ctx as unknown as ExtensionContext, briefRequest)).toBeUndefined();
-});
-
-test("snapshotBriefBaseline abstains if worktree placement was configured at registration", async () => {
-  const { ctx, write, nativeConfig, register } = await setup();
-  await write(nativeConfig, { worktree: true });
-  const snapshotBriefBaseline = register();
-  expect(await snapshotBriefBaseline(ctx as unknown as ExtensionContext, briefRequest)).toBeUndefined();
-  expect(preview).not.toHaveBeenCalled();
-});
 
 test("sets only the native model argument and doesn't impose an agent or run mode", async () => {
   const fixture = await setup();
@@ -479,7 +436,9 @@ test("records one submitted and one terminal receipt for a routed foreground run
   const { call, end, entries, appendReceipt, write, configFile, config, registry, dir, ctx, model } = await setup();
   const parent = { ...model, id: "default", cost: { input: 20_000, output: 40_000, cacheRead: 0, cacheWrite: 0 } };
   const routed = { ...model, cost: { input: 10_000, output: 20_000, cacheRead: 0, cacheWrite: 0 } };
-  ctx.model = parent;
+  ctx.model = routed;
+  entries.push({ type: "custom", customType: costSessionStartEntryType, data: { sessionKey,
+    baseline: { kind: "session-base", model: "demo/default", rates: { ...parent.cost } } } } as SessionEntry);
   registry.getAll = registry.getAvailable = () => [parent, routed];
   registry.find.mockReturnValue(routed);
   await write(configFile, { ...config, classifiers: ["demo/classifier"] });
@@ -488,8 +447,6 @@ test("records one submitted and one terminal receipt for a routed foreground run
   await writeChildSession(write, childSession(dir));
   expect(await call()).toMatchObject({ model: "demo/routed:low" });
   expect(appendReceipt).not.toHaveBeenCalled();
-  parent.cost.output = 100_000;
-  ctx.model = routed;
   await end(foreground({ sessionFile: childSession(dir) }));
   expect(appendReceipt.mock.calls.map(([type]) => type)).toEqual([runEntryType, runEntryType]);
   const [submitted, terminal] = appendReceipt.mock.calls.map(([, data]) => data);
@@ -498,43 +455,12 @@ test("records one submitted and one terminal receipt for a routed foreground run
   const usage = { ...counters, cost: 0.5 };
   expect(terminal).toEqual({ ...(submitted as object), runId, model: "demo/routed", thinking: "low", usage,
     costAccounting: { version: 1, evidence: { models: [{ model: "demo/routed", usage, rates: routed.cost }] },
-      baseline: { kind: "native-unrouted", model: "demo/default", rates: { ...parent.cost, output: 40_000 } } }, status: "completed" });
+      baseline: { kind: "session-base", model: "demo/default", rates: { ...parent.cost, output: 40_000 } } }, status: "completed" });
   await end(foreground());
   expect(appendReceipt).toHaveBeenCalledTimes(2);
-  expect(summarizeCosts([{ key: sessionKey, timestamp: header.timestamp, entries }]).rows).toMatchObject([
+  expect(summarizeCosts([costSession(sessionKey, header.timestamp, entries)]).rows).toMatchObject([
     { requests: 1, collected: 1, unresolved: 0, legacy: 0, rejected: 0, total: usage, savings: 0.5 },
   ]);
-});
-
-const watchdogPolicy = (rules: unknown) => ({ subagents: { watchdog: { enabled: false, rules } } });
-
-test.each([
-  { name: "block in user settings", location: "user", settings: watchdogPolicy({ action: "block" }), capture: false },
-  { name: "block in untrusted effective cwd", location: "cwd", settings: watchdogPolicy({ action: "block" }), capture: false },
-  { name: "unverified subagents settings", location: "cwd", settings: { subagents: null }, capture: false },
-  { name: "unverified watchdog settings", location: "cwd", settings: { subagents: { watchdog: null } }, capture: false },
-  { name: "unverified rules", location: "cwd", settings: watchdogPolicy(null), capture: false },
-  { name: "unverified action", location: "cwd", settings: watchdogPolicy({ action: null }), capture: false },
-  { name: "unreadable effective settings", location: "cwd", settings: "not JSON", capture: false },
-  { name: "no watchdog policy", location: "cwd", settings: { subagents: {} }, capture: true },
-  { name: "watchdog without rules", location: "cwd", settings: { subagents: { watchdog: { enabled: true } } }, capture: true },
-  { name: "default warn-only action", location: "cwd", settings: watchdogPolicy({}), capture: true },
-  { name: "warn-only policy", location: "cwd", settings: watchdogPolicy({ action: "warn" }), capture: true },
-  { name: "ancestor-only policy", location: "ancestor", settings: watchdogPolicy({ action: "block" }), capture: true },
-])("watchdog launch policy only gates native and brief baseline capture: $name", async ({ location, settings, capture }) => {
-  const fixture = await setup();
-  const { ctx, write, userSettings, projectSettings, model, call, end, appendReceipt, snapshotBriefBaseline } = fixture;
-  ctx.isProjectTrusted.mockReturnValue(false);
-  const rates = { input: 4, output: 8, cacheRead: 2, cacheWrite: 6 };
-  Object.assign(model, { cost: rates });
-  const path = location === "user" ? userSettings : location === "ancestor" ? projectSettings : join(ctx.cwd, ".pi", "settings.json");
-  await write(path, settings);
-  await withClassifier(fixture);
-  expect(await call()).toEqual({ ...nativeCall, model: "demo/routed:low" });
-  await end(foreground());
-  expect(appendReceipt).toHaveBeenCalledTimes(2);
-  expect((appendReceipt.mock.calls[1][1] as RunReceipt).costAccounting?.baseline).toEqual(capture ? { kind: "native-unrouted", model: "demo/routed", rates } : undefined);
-  expect(await snapshotBriefBaseline(ctx as unknown as ExtensionContext, briefRequest)).toEqual(capture ? { kind: "brief-default", model: "demo/routed", rates } : undefined);
 });
 
 test("records no receipts when routing abstains", async () => {
