@@ -13,10 +13,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- The Cost dashboard compares recorded delegated usage against the parent session’s initial model, even if the parent later switches models. Both totals keep the same recorded parent cost. Incomplete totals are labeled partial or unavailable.
+- The Cost dashboard reports **Estimated savings vs. base model usage**: recorded delegated usage priced at the parent session’s initial model, even if the parent later switches models. Both totals keep the same recorded parent cost, savings can be negative, and this is not a comparison with running without subagents. Incomplete totals are labeled partial or unavailable.
 - The Cost dashboard shows a separate subtotal for individually comparable runs, including runs in sessions that lack full coverage.
 
 ### Fixed
+
 - Native `subagent` calls that use `action`, `workflow`, `tasks` or `chain` now bypass single-agent routing before launch validation and are logged as `not_applicable` instead of `invalid_params` or `deliberate_params`. ([#31](https://github.com/vichu/pi-subagent-model-router/pull/31))
 
 ## [0.5.6] - 2026-11-29
