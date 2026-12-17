@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.8] - 2026-12-17
+
 ### Changed
 
 - The README is now a short overview with setup, a first call to try, troubleshooting and a guide index. Detailed documentation moved to guides under `docs/` on GitHub: native routing, configuration, routing decisions and session history, cost dashboard, development, and releasing.
@@ -169,7 +171,8 @@ Initial npm release, published manually from commit `e0bca90` before releases we
 - `/subagent-router` workspace with **Run a brief**, **Rubric and settings** (model and thinking dropdowns), **Session history** and **Router status**. The footer shows `Router: enabled` or `Router: disabled`.
 - A default routing matrix with coding complexity tiers and routes for CLI work, architecture and LaTeX.
 
-[Unreleased]: https://github.com/vichu/pi-subagent-model-router/compare/v0.5.7...HEAD
+[Unreleased]: https://github.com/vichu/pi-subagent-model-router/compare/v0.5.8...HEAD
+[0.5.8]: https://github.com/vichu/pi-subagent-model-router/compare/v0.5.7...v0.5.8
 [0.5.7]: https://github.com/vichu/pi-subagent-model-router/compare/v0.5.6...v0.5.7
 [0.5.6]: https://github.com/vichu/pi-subagent-model-router/compare/v0.5.5...v0.5.6
 [0.5.2]: https://github.com/vichu/pi-subagent-model-router/compare/v0.5.1...v0.5.2
