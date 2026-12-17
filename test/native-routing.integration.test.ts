@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { expect, test } from "vitest";
-import { summarizeCosts } from "../src/cost-accounting.ts";
+import { costSession, summarizeCosts } from "../src/cost-accounting.ts";
 import { decisionEntryType, runEntryType } from "../src/history.ts";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -237,16 +237,13 @@ test.each([
           evidence: { models: [{ model: `stub/${expected}`, rates: expected === "routed" ? routedRates : parentRates }] },
         });
         const { id, timestamp } = entries[0];
-        const { eligible, overall } = summarizeCosts([{ key: JSON.stringify([id, timestamp]), timestamp, entries }]);
-        if (literalCollision || blockDefault) {
-          expect(accounting.baseline).toBeUndefined();
-          expect(eligible).toBe(0);
-          expect(overall).toBeUndefined();
-        } else {
-          expect(accounting.baseline).toEqual({ kind: briefCommand ? "brief-default" : "native-unrouted", model: "stub/parent", rates: parentRates });
-          expect(eligible).toBe(1);
-          expect(overall).toBeCloseTo(expected === "routed" ? 0.000037 : 0, 10);
-        }
+        const { eligible, overall, rows: [row] } = summarizeCosts([costSession(JSON.stringify([id, timestamp]), timestamp, entries.slice(1))]);
+        expect(accounting.baseline).toEqual({ kind: "session-base", model: "stub/parent", rates: parentRates });
+        expect(eligible).toBe(1);
+        expect(overall).toBeCloseTo(expected === "routed" ? 0.000037 : 0, 10);
+        expect(row.parent?.cost).toBeGreaterThan(0);
+        expect(row.actualTotal).toBeCloseTo(row.parent!.cost + receipts[1].data.usage.cost, 10);
+        expect(row.estimatedTotal).toBeCloseTo(row.parent!.cost + 0.000074, 10);
       }
     }
     if (codemodeFirst) {

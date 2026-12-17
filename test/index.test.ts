@@ -2,7 +2,7 @@ import { EventEmitter } from "node:events";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { SessionManager, type ExtensionAPI, type ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
+import { SessionManager, type ExtensionAPI, type ExtensionCommandContext, type SessionStartEvent } from "@earendil-works/pi-coding-agent";
 import type { SubagentDelegationRequest } from "pi-subagents/delegation";
 import { expect, test, vi } from "vitest";
 import { runEntryType } from "../src/history.ts";
@@ -60,9 +60,10 @@ function setup(parentFile: string | null = null) {
     editor.mockResolvedValueOnce(input);
     return open({ model, modelRegistry: { ...ctx.modelRegistry, ...registryOverrides } as typeof ctx.modelRegistry });
   };
-  const start = (hasUI = true) => on.mock.calls.find(([event]) => event === "session_start")![1]({}, { ...ctx, hasUI });
+  const start = (hasUI = true, model = ctx.model, reason: SessionStartEvent["reason"] = "startup") =>
+    on.mock.calls.find(([event]) => event === "session_start")![1]({ type: "session_start", reason }, { ...ctx, model, hasUI });
   return { bus, getHeader, notify, setStatus, start, appendEntry, getAvailableOfType, classify, find, registerCommand,
-    registerTool, setActiveTools, setModel, setThinkingLevel, on, select, open, history, run,
+    registerTool, setActiveTools, setModel, setThinkingLevel, on, select, open, history, run, entries,
     shutdown: () => on.mock.calls.find(([event]) => event === "session_shutdown")![1]() };
 
 }
@@ -219,7 +220,23 @@ test("shows one persisted row per request, including reported effective settings
   expect(JSON.stringify(appendEntry.mock.calls)).not.toMatch(/Summarize this|private output|turns/);
 });
 
-test("persists reconciled brief pricing but withholds savings without a verified default", async () => {
+test("brief records the initial session base even after the live model changes", async () => {
+  const { bus, entries, start, run, appendEntry } = setup();
+  const cost = { input: 2, output: 3, cacheRead: 1, cacheWrite: 4 };
+  const initial = { provider: "demo", id: "initial", api: "openai-completions", cost } as ExtensionCommandContext["model"];
+  const switched = { ...initial, id: "other", cost: { ...cost, input: 8 } } as ExtensionCommandContext["model"];
+  entries.splice(0, entries.length, { type: "model_change", provider: "demo", modelId: "initial" });
+  await start(false, initial);
+  entries.push({ type: "model_change", provider: "demo", modelId: "other" });
+  bus.on(requestEvent, (req) => bus.emit(responseEvent, {
+    ...req, status: "completed", runId: "12345678-abcd-4567-abcd-123456789012",
+    usage: { input: 5, output: 4, cacheRead: 0, cacheWrite: 0, cost: 1, turns: 1 }, result: { kind: "text", text: "done" },
+  }));
+  await run(args, switched);
+  expect(appendEntry.mock.lastCall?.[1].costAccounting.baseline).toEqual({ kind: "session-base", model: "demo/initial", rates: cost });
+});
+
+test("persists reconciled brief pricing but withholds savings without a session base", async () => {
   const dir = await mkdtemp(join(tmpdir(), "router-accounting-"));
   const discover = vi.spyOn(SessionManager, "listAll").mockResolvedValue([]);
   try {
@@ -246,7 +263,9 @@ test("persists reconciled brief pricing but withholds savings without a verified
     select.mockResolvedValueOnce("Cost dashboard");
     await open();
     expect(select.mock.calls.at(-2)?.[0]).toContain("demo/real: $4.5000 Pi-reported");
-    expect(select.mock.calls.at(-2)?.[0]).toContain("Estimated savings vs. worker defaults: unavailable across 0/1 recorded sessions");
+    expect(select.mock.calls.at(-2)?.[0]).toContain("Estimated savings vs. base model usage: unavailable across 0/1 recorded sessions");
+    expect(select.mock.calls.at(-2)?.[0]).toContain("Comparable-run subtotal: unavailable (no comparable runs)");
+    expect(select.mock.calls.at(-2)?.[0]).toContain("Gaps may overlap: 0 no attribution / 0 no verified worker rates / 1 no verified base-model pricing");
   } finally {
     discover.mockRestore();
     await rm(dir, { recursive: true, force: true });
@@ -267,10 +286,11 @@ test("shows new reported spend and tokens when the child session file is unavail
     select.mockResolvedValueOnce("Cost dashboard");
     await open();
     const report = select.mock.calls.at(-2)?.[0];
-    expect(report).toContain("Pi-reported spend (collected workers only): $0.0030000");
+    expect(report).toContain("Pi-reported cost (collected workers only): $0.0030000");
     expect(report).toContain("Tokens (collected workers): 10 input / 12 output / 0 cache read / 2 cache write");
     expect(report).toContain("Unattributed workers: $0.0030000 Pi-reported");
-    expect(report).toContain("Savings unavailable");
+    expect(report).toContain("Estimated savings vs. base model usage: unavailable");
+    expect(report).toContain("Comparable-run subtotal: unavailable (no comparable runs)");
     expect(report).not.toContain("demo/writer");
   } finally {
     discover.mockRestore();

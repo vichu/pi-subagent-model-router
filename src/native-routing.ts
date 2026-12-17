@@ -6,11 +6,10 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
 import { CONFIG_DIR_NAME, getAgentDir, parseFrontmatter, type ExtensionAPI, type ExtensionContext, type ToolCallEvent } from "@earendil-works/pi-coding-agent";
-import type { SubagentDelegationRequest } from "pi-subagents/delegation";
 import type { SubagentLaunchContract, SubagentLaunchContractInput } from "pi-subagents/preflight";
 import type { Details, SingleResult } from "pi-subagents/shared-types";
 import { parseConfig, type RouterConfig } from "./config.ts";
-import { snapshotWorkerBaseline, type CostBaseline } from "./cost-accounting.ts";
+import { sessionCostBaseline, type CostBaseline } from "./cost-accounting.ts";
 import { captureChildCost } from "./cost-dashboard.ts";
 import { decisionLabel, type DecisionRecord, decisionStatusText, routerVersion, taskSummary } from "./decisions.ts";
 import { decisionEntryType, reportedRunUsage, type RunReceipt, runEntryType, runSessionKey } from "./history.ts";
@@ -192,31 +191,6 @@ function expandNativeAgentDir(home: string, configuredDir: string | undefined, c
   return /^~[\\/]/.test(configuredDir) ? join(home, configuredDir.slice(2)) : configuredDir;
 }
 
-function watchdogAllowsBaseline(cwd: string) {
-  try {
-    // Foreground applyWatchdogLaunchRules resolves user + exact effective cwd settings,
-    // without a trust check or a session override. Do not attempt to merge or match rules.
-    const home = process.env.HOME || process.env.USERPROFILE || homedir();
-    const paths = new Set([join(getAgentDir(), "settings.json")]);
-    for (const configDir of [CONFIG_DIR_NAME, ".pi"]) {
-      paths.add(join(expandNativeAgentDir(home, process.env.PI_CODING_AGENT_DIR, configDir), "settings.json"));
-      paths.add(join(cwd, configDir, "settings.json"));
-    }
-    return [...paths].every((path) => {
-      const { subagents } = readSettings(path);
-      if (subagents === undefined) return true;
-      if (!isRecord(subagents)) return false;
-      const { watchdog } = subagents;
-      if (watchdog === undefined) return true;
-      if (!isRecord(watchdog)) return false;
-      const { rules } = watchdog;
-      return rules === undefined || (isRecord(rules) && (rules.action === undefined || rules.action === "warn"));
-    });
-  } catch {
-    return false; // Unverified policy only disables savings capture.
-  }
-}
-
 export function registerNativeRouting(pi: ExtensionAPI, configFile: URL, session: AbortSignal) {
   const home = process.env.HOME || process.env.USERPROFILE || homedir();
   const configuredDir = process.env.PI_CODING_AGENT_DIR;
@@ -332,8 +306,7 @@ export function registerNativeRouting(pi: ExtensionAPI, configFile: URL, session
       trace.requestId = randomUUID();
       routedCalls.set(event.toolCallId, {
         submitted: { requestId: trace.requestId, sessionKey: trace.sessionKey, agent, route: route ?? "base fallback", backend, requested: target, status: "submitted" },
-        // Native runSinglePath inherits the live parent model when the verified Pi agent has no model.
-        baseline: watchdogAllowsBaseline(ctx.cwd) ? snapshotWorkerBaseline(ctx, "native-unrouted") : undefined,
+        baseline: sessionCostBaseline(ctx),
       });
     }
     return { outcome: route ? "routed" : "fallback" };
@@ -472,30 +445,11 @@ export function registerNativeRouting(pi: ExtensionAPI, configFile: URL, session
     const { runId, details, child } = run;
     const status = nativeRunStatus(details, child, event.isError);
     const usage = reportedRunUsage(child.usage);
-    const costAccounting = usage ? { version: 1 as const, baseline, evidence: await captureChildCost(ctx, child.sessionFile, { status, usage: child.usage }) } : undefined;
+    const costAccounting = usage ? { version: 1 as const, baseline, evidence: await captureChildCost(ctx, child.sessionFile, { status, usage: child.usage }, baseline) } : undefined;
     if (submitted.sessionKey !== runSessionKey(ctx.sessionManager)) return;
     pi.appendEntry(runEntryType, submitted);
     pi.appendEntry<RunReceipt>(runEntryType, {
       ...submitted, agent: child.agent ?? submitted.agent, runId, model: child.model, thinking: child.thinking, usage, costAccounting, status,
     });
   });
-
-  return async function snapshotBriefBaseline(ctx: ExtensionContext, { agent, task, context, intercomBridge, thinking }: Pick<SubagentDelegationRequest, "agent" | "task" | "context" | "intercomBridge" | "thinking">) {
-    try {
-      if (inChildRuntime() || configuredPlacement || !ctx.model) return;
-      const apis = await nativeApis(pi, {});
-      if (!apis) return;
-      const sessionId = ctx.sessionManager.getSessionId();
-      if (!sessionId) return;
-      const conflict = () => settingsConflictPath(agentDirs, ctx.cwd, ctx.isProjectTrusted()) || hasNativePlacementConfig(agentDirs) ||
-        ctx.scopedModels.length || apis.resolveCurrentSubagentCapabilityCeiling(sessionId);
-      if (conflict()) return;
-      // Structured delegation feeds the same runSinglePath. Verify model omission would inherit, not select a pin.
-      const baseline = await apis.resolveSubagentLaunchContract({ ...preflightInput(pi, ctx, agent, task), context, intercomBridge, thinking });
-      if (!baseline.ok || unmodeledContractIssue(baseline.contract) || agentModelPin(baseline.contract) || conflict() || !watchdogAllowsBaseline(ctx.cwd)) return;
-      return snapshotWorkerBaseline(ctx, "brief-default", thinking);
-    } catch {
-      return undefined; // A missing comparison must not prevent the explicit brief launch.
-    }
-  };
 }
