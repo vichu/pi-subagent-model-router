@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The README is now a short overview with setup, a first call to try, troubleshooting and a guide index. Detailed documentation moved to guides under `docs/` on GitHub: native routing, configuration, routing decisions and session history, cost dashboard, development, and releasing.
+
 ## [0.5.7] - 2026-12-17
 
 ### Added
