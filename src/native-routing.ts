@@ -5,7 +5,7 @@ import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
-import { CONFIG_DIR_NAME, getAgentDir, parseFrontmatter, type ExtensionAPI, type ExtensionContext, type ToolCallEvent } from "@earendil-works/pi-coding-agent";
+import { CONFIG_DIR_NAME, parseFrontmatter, type ExtensionAPI, type ExtensionContext, type ToolCallEvent } from "@earendil-works/pi-coding-agent";
 import type { SubagentLaunchContract, SubagentLaunchContractInput } from "pi-subagents/preflight";
 import type { Details, SingleResult } from "pi-subagents/shared-types";
 import { parseConfig, type RouterConfig } from "./config.ts";
@@ -192,9 +192,10 @@ function expandNativeAgentDir(home: string, configuredDir: string | undefined, c
 }
 
 export function registerNativeRouting(pi: ExtensionAPI, configFile: URL, session: AbortSignal) {
-  const home = process.env.HOME || process.env.USERPROFILE || homedir();
   const configuredDir = process.env.PI_CODING_AGENT_DIR;
-  const agentDirs = [...new Set([getAgentDir(), expandNativeAgentDir(home, configuredDir)])];
+  const needsHome = !configuredDir || configuredDir === "~" || /^~[\\/]/.test(configuredDir);
+  const home = needsHome ? process.env.HOME || process.env.USERPROFILE || homedir() : "";
+  const agentDirs = [expandNativeAgentDir(home, configuredDir)];
   const configuredPlacement = nativePlacementAtRegistration(agentDirs);
   let incompatibilityReported = false;
   let unrecognizedKeysReported = false;

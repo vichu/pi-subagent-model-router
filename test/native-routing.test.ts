@@ -13,6 +13,9 @@ import { type DecisionRecord, linkReceipts, readDecisions } from "../src/decisio
 import { decisionEntryType, type RunReceipt, runEntryType } from "../src/history.ts";
 import { registerNativeRouting } from "../src/native-routing.ts";
 
+const homeDirectory = vi.hoisted(() => vi.fn<() => string>());
+vi.mock("node:os", async (importOriginal) => ({ ...(await importOriginal<typeof import("node:os")>()), homedir: homeDirectory }));
+
 const preview = vi.fn<typeof resolveSubagentLaunchContract>();
 const ceiling = vi.fn<typeof resolveCurrentSubagentCapabilityCeiling>();
 const nativeCall = { agent: "custom-persona", task: "Describe the sample" };
@@ -37,6 +40,7 @@ afterEach(async () => {
 async function setup() {
   const dir = await mkdtemp(join(tmpdir(), "native-routing-unit-"));
   directories.push(dir);
+  homeDirectory.mockReturnValue(dir);
   vi.stubEnv("HOME", dir);
   vi.stubEnv("USERPROFILE", dir);
   vi.stubEnv("PI_CODING_AGENT_DIR", join(dir, "agent"));
@@ -363,6 +367,17 @@ test("honors an explicit agent directory even without home environment variables
   vi.stubEnv("USERPROFILE", undefined);
   register();
   expect(await call()).toMatchObject({ model: "demo/routed:low" });
+});
+
+test("falls back to the operating-system home directory when home environment variables are absent", async () => {
+  const { call, dir, write, register } = await setup();
+  vi.stubEnv("PI_CODING_AGENT_DIR", undefined);
+  vi.stubEnv("HOME", undefined);
+  vi.stubEnv("USERPROFILE", undefined);
+  await write(join(dir, ".pi", "agent", "settings.json"), { subagents: { modelScope: {} } });
+  register();
+  expect(await call()).toEqual(nativeCall);
+  expect(preview).not.toHaveBeenCalled();
 });
 
 test.each([undefined, "~", "~/agent"])("uses native user-settings paths for PI_CODING_AGENT_DIR=%s", async (agentDir) => {
