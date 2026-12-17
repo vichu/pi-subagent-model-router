@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.7] - 2026-12-17
+
 ### Added
 
 - Estimate Cost dashboard savings for new runs with verified tiered catalog pricing, including Codex. Tiers apply per assistant turn, including cached input; the estimates are not bills and older receipts are not repriced.
@@ -18,7 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Native `subagent` calls that use `action`, `workflow`, `tasks` or `chain` now bypass single-agent routing before launch validation and are logged as `not_applicable` instead of `invalid_params` or `deliberate_params`. ([#31](https://github.com/vichu/pi-subagent-model-router/pull/31))
+- Resolve the native agent directory from Pi's home directory correctly, fixing agent lookup when the extension is loaded outside its usual location. ([#41](https://github.com/vichu/pi-subagent-model-router/pull/41))
 
 ## [0.5.6] - 2026-11-29
 
@@ -163,7 +165,8 @@ Initial npm release, published manually from commit `e0bca90` before releases we
 - `/subagent-router` workspace with **Run a brief**, **Rubric and settings** (model and thinking dropdowns), **Session history** and **Router status**. The footer shows `Router: enabled` or `Router: disabled`.
 - A default routing matrix with coding complexity tiers and routes for CLI work, architecture and LaTeX.
 
-[Unreleased]: https://github.com/vichu/pi-subagent-model-router/compare/v0.5.6...HEAD
+[Unreleased]: https://github.com/vichu/pi-subagent-model-router/compare/v0.5.7...HEAD
+[0.5.7]: https://github.com/vichu/pi-subagent-model-router/compare/v0.5.6...v0.5.7
 [0.5.6]: https://github.com/vichu/pi-subagent-model-router/compare/v0.5.5...v0.5.6
 [0.5.2]: https://github.com/vichu/pi-subagent-model-router/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/vichu/pi-subagent-model-router/compare/v0.5.0...v0.5.1
