@@ -392,7 +392,7 @@ export function registerNativeRouting(pi: ExtensionAPI, configFile: URL, session
       "For non-trivial implementation: clarify → scout or context-builder → planner → worker → fresh-context reviewer → synthesis. Skip stages that add no value.",
       "Call subagent directly; if only subagents_enable is available, call it first, then delegate. Never call subagent through Codemode; use Codemode to coordinate or verify instead.",
       "Use only agents advertised or listed by pi-subagents; pick one suited to the task and do not guess names.",
-      "Let the router choose the model and thinking for each eligible child, including direct calls you coordinate into chains, parallel runs, or workflows. Do not pin models unless the user asks.",
+      "Let the router choose the model and thinking for each eligible child, including direct calls you coordinate into chains, parallel runs, or workflows. Apply an explicitly requested model or thinking override only within the scope of the user's request. Do not change defaults or carry the override forward; omit it on later calls unless the user's request explicitly covers them.",
       "Give reviewers and oracles fresh context by default. Use foreground delegation (async: false) when you need the result before replying.",
       "Treat child summaries as evidence: reconcile and verify results, continue until the task is done, and report any remaining work or delegation failures accurately.",
       "For recaps or options based on completed work, use the existing results instead of delegating again. Answer simple conversational questions directly.",

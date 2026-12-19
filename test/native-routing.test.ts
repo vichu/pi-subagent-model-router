@@ -715,6 +715,7 @@ test("before_agent_start adds prompt guidelines in place without replacing the p
   expect(promptGuidelines).toEqual(expect.arrayContaining([
     expect.stringContaining("read-only repository investigation"),
     expect.stringContaining("never ask permission to delegate"),
+    expect.stringContaining("Apply an explicitly requested model or thinking override only within the scope of the user's request. Do not change defaults or carry the override forward; omit it on later calls unless the user's request explicitly covers them."),
     expect.stringContaining("use the existing results instead of delegating again"),
   ]));
   expect(new Set(promptGuidelines).size).toBe(promptGuidelines.length);
