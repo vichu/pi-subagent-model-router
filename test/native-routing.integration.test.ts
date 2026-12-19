@@ -39,7 +39,7 @@ test.each([
   { name: "another cwd keeps native worker defaults", input: { async: false }, worker: "worker", expected: "parent", effort: "high", parentThinking: "medium", requestedCwd: "other" },
   { name: "parent tries Codemode before delegating", input: { async: false }, worker: "scout", expected: "routed", effort: "low", codemodeFirst: true },
   { name: "ordinary request activates and routes; recap reuses the worker result", input: { async: false }, worker: "scout", expected: "routed", effort: "low", dynamic: true },
-  { name: "verified extension provider routes when ambient extensions are enabled", input: { async: false }, worker: "worker", expected: "routed", effort: "low", extensionProvider: true },
+  { name: "verified extension provider routes in detached ambient child", input: { async: true }, worker: "worker", expected: "routed", effort: "low", extensionProvider: true },
   { name: "verified extension provider is skipped when child disables ambient extensions", input: { async: false }, worker: "isolated-worker", expected: "parent", effort: "high", parentThinking: "medium", extensionProvider: true, disabledAmbient: true },
 ])("Pi executes the native subagent tool with expected args: $name", async ({ input, worker, expected, effort, settings, separateCopy, builtInPin, classifierAnswer, codemodeFirst, dynamic, requestedCwd, briefCommand, replayOmitted, literalCollision, blockDefault, parentThinking = "off", extensionProvider = false, disabledAmbient = false }) => {
   const dir = await realpath(await mkdtemp(join(tmpdir(), "pi-router-native-")));
@@ -181,6 +181,12 @@ test.each([
         }
       `);
     }
+    if (extensionProvider) {
+      const extensionsDir = join(agentDir, "extensions");
+      await symlink(native, join(extensionsDir, "native.js"));
+      await symlink(join(dir, "src/index.ts"), join(extensionsDir, "router.ts"));
+      await symlink(providerExtension, join(extensionsDir, "provider.ts"));
+    }
     const routerEntry = briefCommand ? join(dir, "brief-command.ts") : join(dir, "src/index.ts");
     if (briefCommand) {
       // Exercise the real router command and delegation bridge without needing a TUI or a live provider.
@@ -217,8 +223,8 @@ test.each([
       `);
     }
     const execution = run(process.execPath, [cli, "--offline", "--approve", "--mode", "json", "--provider", "stub", "--model", "parent",
-      "--thinking", parentThinking, "--no-extensions", "--session-dir", sessionDir, "-e", native, "-e", routerEntry,
-      ...(extensionProvider ? ["-e", providerExtension] : []),
+      "--thinking", parentThinking, ...(extensionProvider ? [] : ["--no-extensions"]), "--session-dir", sessionDir,
+      ...(extensionProvider ? [] : ["-e", native, "-e", routerEntry]),
       ...(codemodeFirst ? ["-e", codemodeExtension] : []), prompt, ...(dynamic ? [recap] : [])], {
       cwd: project, env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, HOME: dir, USERPROFILE: dir, TMPDIR: dir, TEMP: dir, TMP: dir, PI_CODING_AGENT_DIR: agentDir },
       timeout: 20_000, maxBuffer: 2 * 1024 * 1024,
@@ -234,6 +240,9 @@ test.each([
     if (!briefCommand) {
       expect(results[0].isError, JSON.stringify(results[0])).toBe(false);
       expect(stdout).toContain("child succeeded offline");
+      if (extensionProvider && input.async === true) {
+        expect(results[0].result.details).toMatchObject({ mode: "single", asyncId: expect.any(String) });
+      }
     }
     if (dynamic) {
       expect(events.filter((entry) => entry.type === "tool_execution_end" && entry.toolName === "subagents_enable"))
