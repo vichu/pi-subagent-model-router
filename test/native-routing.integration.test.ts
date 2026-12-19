@@ -39,7 +39,9 @@ test.each([
   { name: "another cwd keeps native worker defaults", input: { async: false }, worker: "worker", expected: "parent", effort: "high", parentThinking: "medium", requestedCwd: "other" },
   { name: "parent tries Codemode before delegating", input: { async: false }, worker: "scout", expected: "routed", effort: "low", codemodeFirst: true },
   { name: "ordinary request activates and routes; recap reuses the worker result", input: { async: false }, worker: "scout", expected: "routed", effort: "low", dynamic: true },
-])("Pi executes the native subagent tool with expected args: $name", async ({ input, worker, expected, effort, settings, separateCopy, builtInPin, classifierAnswer, codemodeFirst, dynamic, requestedCwd, briefCommand, replayOmitted, literalCollision, blockDefault, parentThinking = "off" }) => {
+  { name: "verified extension provider routes when ambient extensions are enabled", input: { async: false }, worker: "worker", expected: "routed", effort: "low", extensionProvider: true },
+  { name: "verified extension provider is skipped when child disables ambient extensions", input: { async: false }, worker: "isolated-worker", expected: "parent", effort: "high", parentThinking: "medium", extensionProvider: true, disabledAmbient: true },
+])("Pi executes the native subagent tool with expected args: $name", async ({ input, worker, expected, effort, settings, separateCopy, builtInPin, classifierAnswer, codemodeFirst, dynamic, requestedCwd, briefCommand, replayOmitted, literalCollision, blockDefault, parentThinking = "off", extensionProvider = false, disabledAmbient = false }) => {
   const dir = await realpath(await mkdtemp(join(tmpdir(), "pi-router-native-")));
   const agentDir = join(dir, "agent");
   const project = join(dir, "project");
@@ -109,11 +111,16 @@ test.each([
     await symlink(join(root, "node_modules"), join(dir, "node_modules"), "junction");
     await writeFile(join(dir, "package.json"), JSON.stringify({ type: "module" }));
     await writeFile(join(dir, "router.json"), JSON.stringify({ version: 1, classifiers: [], routing_model: { model: "stub/classifier", thinking: "off" },
-      routes: [{ name: "test", label: "Test", when_to_use: "Test", model: "stub/routed", thinking: "low" }],
+      ...(extensionProvider ? { verified_extension_providers: ["ollama-cloud"] } : {}),
+      routes: [{ name: "test", label: "Test", when_to_use: "Test", model: extensionProvider ? "ollama-cloud/routed" : "stub/routed", thinking: "low" }],
     }));
     if (worker === "local-reader") {
       await mkdir(join(project, ".pi", "agents"), { recursive: true });
       await writeFile(join(project, ".pi", "agents", "local-reader.md"), `---\nname: local-reader\ndescription: Read-only local persona\ntools: read\n${literalCollision ? "thinking: low\n" : ""}---\nReturn findings without editing.\n`);
+    }
+    if (disabledAmbient) {
+      await mkdir(join(project, ".pi", "agents"), { recursive: true });
+      await writeFile(join(project, ".pi", "agents", "isolated-worker.md"), `---\nname: isolated-worker\ndescription: Isolated read-only persona\ntools: read\nthinking: high\nextensions: []\n---\nReturn findings without editing.\n`);
     }
     if (settings || blockDefault) {
       await mkdir(join(project, ".pi"), { recursive: true });
@@ -155,6 +162,25 @@ test.each([
         }
       `);
     }
+    const providerExtension = join(dir, "provider-extension.ts");
+    if (extensionProvider) {
+      await writeFile(providerExtension, `
+        export default function (pi) {
+          pi.registerProvider("ollama-cloud", {
+            name: "Ollama Cloud",
+            baseUrl: "http://127.0.0.1:${address.port}/v1",
+            apiKey: "offline-placeholder",
+            api: "openai-completions",
+            models: [{
+              id: "routed", name: "Routed", reasoning: true, input: ["text"],
+              cost: { input: 2, output: 4, cacheRead: 1, cacheWrite: 3 },
+              contextWindow: 128000, maxTokens: 16384,
+              compat: { supportsReasoningEffort: true },
+            }],
+          });
+        }
+      `);
+    }
     const routerEntry = briefCommand ? join(dir, "brief-command.ts") : join(dir, "src/index.ts");
     if (briefCommand) {
       // Exercise the real router command and delegation bridge without needing a TUI or a live provider.
@@ -192,6 +218,7 @@ test.each([
     }
     const execution = run(process.execPath, [cli, "--offline", "--approve", "--mode", "json", "--provider", "stub", "--model", "parent",
       "--thinking", parentThinking, "--no-extensions", "--session-dir", sessionDir, "-e", native, "-e", routerEntry,
+      ...(extensionProvider ? ["-e", providerExtension] : []),
       ...(codemodeFirst ? ["-e", codemodeExtension] : []), prompt, ...(dynamic ? [recap] : [])], {
       cwd: project, env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, HOME: dir, USERPROFILE: dir, TMPDIR: dir, TEMP: dir, TMP: dir, PI_CODING_AGENT_DIR: agentDir },
       timeout: 20_000, maxBuffer: 2 * 1024 * 1024,
@@ -216,9 +243,11 @@ test.each([
     const decision = classifierAnswer
       ? { outcome: "fallback", route: null, backend: "stub/classifier", model: "stub/parent", thinking: "medium" }
       : dynamic ? { outcome: "routed", route: "test", backend: "stub/classifier", model: "stub/routed", thinking: "low" }
+      : extensionProvider && disabledAmbient ? { outcome: "skipped", reason: "worker_model_unusable", detail: "registered_provider" }
+      : extensionProvider ? { outcome: "routed", route: "test", backend: "stub/classifier", model: "ollama-cloud/routed", thinking: "low" }
       : requestedCwd === "other" ? { outcome: "skipped", reason: "deliberate_params", detail: "cwd", attempts: [] }
       : undefined;
-    const pricedForeground = input.async === false && (expected === "routed" || classifierAnswer !== undefined);
+    const pricedForeground = input.async === false && !extensionProvider && (expected === "routed" || classifierAnswer !== undefined);
     if (decision || pricedForeground) {
       const [parentLog, ...extraLogs] = (await readdir(sessionDir)).filter((name) => name.endsWith(".jsonl"));
       expect(parentLog).toBeDefined();
@@ -265,7 +294,7 @@ test.each([
     expect(child.map(({ model, reasoning_effort }) => [model, ...(effort ? [reasoning_effort] : [])]), stderr).toEqual(expectedChildRequests);
     expect(child.every(({ messages }) => !hasInstruction(messages, "Subagent routing: the parent session orchestrates and consolidates"))).toBe(true);
     const classifications = requests.filter(({ model }) => model === "classifier");
-    expect(classifications).toHaveLength(expected === "routed" || classifierAnswer ? 1 : 0);
+    expect(classifications).toHaveLength(expected === "routed" || classifierAnswer || (extensionProvider && disabledAmbient) ? 1 : 0);
     if (classifications.length) expect(JSON.stringify(classifications[0].messages)).toContain(brief);
     const parent = requests.filter((request) => request.model !== "classifier" && !child.includes(request));
     expect(parent.length).toBeGreaterThanOrEqual(briefCommand ? 1 : 2);

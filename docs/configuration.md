@@ -24,6 +24,7 @@ From the home screen, select **Router status** → **Enabled** or **Disabled**, 
 | `routes` | 1–32 rows. Each has a unique lowercase `name` (letters, digits, underscores; start with a letter), a human-readable `label`, `when_to_use` criteria, a provider-qualified `model`, and `thinking`. |
 | `classifiers` | Optional ordered list of up to four provider-qualified classifier IDs from Pi's catalog; defaults to `typesafe/jev-latest`, then `openai/gpt-6-luna`. `[]` disables native classifiers. |
 | `routing_model` | Optional chat `{ "model": "provider/id", "thinking": "low" }` tried if no classifier can return a valid answer. |
+| `verified_extension_providers` | Optional list of provider IDs registered by Pi extensions whose extension is verified to load in child agents. A listed provider is eligible only when the launch contract leaves ambient extensions enabled for the child; any unlisted extension-registered provider is rejected. |
 
 Older `base_agent` and per-route `agent` settings are ignored. You can remove them manually; saving through **Rubric and settings** drops them automatically.
 

@@ -287,10 +287,16 @@ export function registerNativeRouting(pi: ExtensionAPI, configFile: URL, session
     trace.routing = await determineRoute(config, task, registry, current, signal, trace.attempts);
     const { target, route, backend } = trace.routing;
     const { model, unavailable } = checkChatModel(registry, target.model);
-    // A detached child may not share providers registered by parent extensions.
     if (!model) return skip("worker_model_unusable", unavailable);
     if (model.api === "pi-virtual") return skip("worker_model_unusable", "pi_virtual");
-    if (registry.getRegisteredProviderIds().includes(model.provider)) return skip("worker_model_unusable", "registered_provider");
+    if (registry.getRegisteredProviderIds().includes(model.provider)) {
+      // A background child without ambient extensions does not load the parent extension
+      // that registered this provider. Allow a provider only when the operator verified it
+      // and the launch contract leaves ambient extensions enabled for the child.
+      const verified = config.verified_extension_providers?.includes(model.provider) === true;
+      const childLoadsAmbientExtensions = contract.tools?.disableAmbientExtensions === false;
+      if (!verified || !childLoadsAmbientExtensions) return skip("worker_model_unusable", "registered_provider");
+    }
     if (!getSupportedThinkingLevels(model).includes(target.thinking)) return skip("worker_model_unusable", "thinking_unsupported");
     const override = `${target.model}:${target.thinking}`;
     trace.step = "candidate_preflight";

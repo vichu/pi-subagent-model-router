@@ -34,6 +34,12 @@ test("keeps debug only when true so a saved router.json omits the default", () =
   expect(parseConfig(saved).debug).toBe(true);
 });
 
+test("keeps a deduplicated verified extension provider allowlist", () => {
+  expect(parse({ ...base, verified_extension_providers: [" ollama-cloud ", "ollama-cloud", "other"] }))
+    .toMatchObject({ verified_extension_providers: ["ollama-cloud", "other"] });
+  expect(parse({ ...base, verified_extension_providers: [] })).not.toHaveProperty("verified_extension_providers");
+});
+
 test("reads backend overrides and ignores the legacy base model", () => {
   const model = { model: "provider/model", thinking: "low" };
   expect(parse({ ...base, base_agent: model, routing_model: model, classifiers: [] })).toMatchObject({ routing_model: model, classifiers: [] });
@@ -48,6 +54,9 @@ test.each([
   [{ ...base, routes: [{ ...route, name: 5 }] }, "nonempty"], [{ ...base, routes: [{ ...route, label: " " }] }, "nonempty"],
   [{ ...base, routes: [{ ...route, thinking: "nope" }] }, "thinking"], [{ ...base, routes: [{ ...route, model: "bare-id" }] }, "provider-qualified"],
   [{ ...base, classifiers: "invalid" }, "classifiers"], [{ ...base, classifiers: Array(5).fill("p/m") }, "classifiers"],
+  [{ ...base, verified_extension_providers: "ollama-cloud" }, "verified_extension_providers"],
+  [{ ...base, verified_extension_providers: ["ollama-cloud", ""] }, "verified_extension_providers"],
+  [{ ...base, verified_extension_providers: [42] }, "verified_extension_providers"],
 ])("rejects invalid config %#", (value, reason) => {
   expect(() => parse(value)).toThrow(reason as string);
 });
