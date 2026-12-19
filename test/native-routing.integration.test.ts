@@ -39,9 +39,10 @@ test.each([
   { name: "another cwd keeps native worker defaults", input: { async: false }, worker: "worker", expected: "parent", effort: "high", parentThinking: "medium", requestedCwd: "other" },
   { name: "parent tries Codemode before delegating", input: { async: false }, worker: "scout", expected: "routed", effort: "low", codemodeFirst: true },
   { name: "ordinary request activates and routes; recap reuses the worker result", input: { async: false }, worker: "scout", expected: "routed", effort: "low", dynamic: true },
+  { name: "verified extension provider routes in foreground child", input: { async: false }, worker: "worker", expected: "routed", effort: "low", extensionProvider: true, explicitProvider: true },
   { name: "verified extension provider routes in detached ambient child", input: { async: true }, worker: "worker", expected: "routed", effort: "low", extensionProvider: true },
   { name: "verified extension provider is skipped when child disables ambient extensions", input: { async: false }, worker: "isolated-worker", expected: "parent", effort: "high", parentThinking: "medium", extensionProvider: true, disabledAmbient: true },
-])("Pi executes the native subagent tool with expected args: $name", async ({ input, worker, expected, effort, settings, separateCopy, builtInPin, classifierAnswer, codemodeFirst, dynamic, requestedCwd, briefCommand, replayOmitted, literalCollision, blockDefault, parentThinking = "off", extensionProvider = false, disabledAmbient = false }) => {
+])("Pi executes the native subagent tool with expected args: $name", async ({ input, worker, expected, effort, settings, separateCopy, builtInPin, classifierAnswer, codemodeFirst, dynamic, requestedCwd, briefCommand, replayOmitted, literalCollision, blockDefault, parentThinking = "off", extensionProvider = false, explicitProvider = false, disabledAmbient = false }) => {
   const dir = await realpath(await mkdtemp(join(tmpdir(), "pi-router-native-")));
   const agentDir = join(dir, "agent");
   const project = join(dir, "project");
@@ -52,14 +53,14 @@ test.each([
     ? "Find one way to simplify the test suite without reducing coverage. Don't edit anything."
     : "Investigate the structure of this project.";
   const recap = "Just give me options based on the completed report. Don't edit anything.";
-  const requests: { model: string; reasoning_effort?: string; messages: { role: string; content: unknown }[] }[] = [];
+  const requests: { endpoint: string; model: string; reasoning_effort?: string; messages: { role: string; content: unknown }[] }[] = [];
   const brief = "offline native child task";
   let nativeCallSent = false;
   const server = createServer(async (req, res) => {
     let raw = "";
     for await (const chunk of req) raw += chunk;
-    const body = JSON.parse(raw) as typeof requests[number];
-    requests.push(body);
+    const body = JSON.parse(raw) as Omit<typeof requests[number], "endpoint">;
+    requests.push({ ...body, endpoint: req.url ?? "" });
     const classifier = body.model === "classifier";
     const child = !classifier && body.messages.some(({ role, content }) => role === "user" && JSON.stringify(content).includes(brief));
     // The stub delegates on the first ordinary prompt only if the router supplied guidance.
@@ -120,7 +121,7 @@ test.each([
     }
     if (disabledAmbient) {
       await mkdir(join(project, ".pi", "agents"), { recursive: true });
-      await writeFile(join(project, ".pi", "agents", "isolated-worker.md"), `---\nname: isolated-worker\ndescription: Isolated read-only persona\ntools: read\nthinking: high\nextensions: []\n---\nReturn findings without editing.\n`);
+      await writeFile(join(project, ".pi", "agents", "isolated-worker.md"), `---\nname: isolated-worker\ndescription: Isolated read-only persona\ntools: read\nthinking: high\nextensions:\n---\nReturn findings without editing.\n`);
     }
     if (settings || blockDefault) {
       await mkdir(join(project, ".pi"), { recursive: true });
@@ -168,7 +169,7 @@ test.each([
         export default function (pi) {
           pi.registerProvider("ollama-cloud", {
             name: "Ollama Cloud",
-            baseUrl: "http://127.0.0.1:${address.port}/v1",
+            baseUrl: "http://127.0.0.1:${address.port}/extension/v1",
             apiKey: "offline-placeholder",
             api: "openai-completions",
             models: [{
@@ -223,8 +224,9 @@ test.each([
       `);
     }
     const execution = run(process.execPath, [cli, "--offline", "--approve", "--mode", "json", "--provider", "stub", "--model", "parent",
-      "--thinking", parentThinking, ...(extensionProvider ? [] : ["--no-extensions"]), "--session-dir", sessionDir,
-      ...(extensionProvider ? [] : ["-e", native, "-e", routerEntry]),
+      "--thinking", parentThinking, ...(extensionProvider && !explicitProvider ? [] : ["--no-extensions"]), "--session-dir", sessionDir,
+      ...(extensionProvider && !explicitProvider ? [] : ["-e", native, "-e", routerEntry]),
+      ...(explicitProvider ? ["-e", providerExtension] : []),
       ...(codemodeFirst ? ["-e", codemodeExtension] : []), prompt, ...(dynamic ? [recap] : [])], {
       cwd: project, env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, HOME: dir, USERPROFILE: dir, TMPDIR: dir, TEMP: dir, TMP: dir, PI_CODING_AGENT_DIR: agentDir },
       timeout: 20_000, maxBuffer: 2 * 1024 * 1024,
@@ -233,8 +235,8 @@ test.each([
     const { stdout, stderr } = await execution.catch((error) => { throw new Error(`${error}\n${error.stdout}\n${error.stderr}\nRequests: ${JSON.stringify(requests)}`); });
     const events = stdout.split("\n").filter(Boolean).map((line) => JSON.parse(line));
     const results = events.filter((entry) => entry.type === "tool_execution_end" && entry.toolName === "subagent");
-    const requestTrace = requests.map(({ model, messages }) => ({
-      model, roles: messages.map(({ role }) => role), routerGuidance: hasInstruction(messages, "Subagent routing: the parent session orchestrates and consolidates"),
+    const requestTrace = requests.map(({ endpoint, model, messages }) => ({
+      endpoint, model, roles: messages.map(({ role }) => role), routerGuidance: hasInstruction(messages, "Subagent routing: the parent session orchestrates and consolidates"),
     }));
     expect(results, `${stderr}\nProvider requests: ${JSON.stringify(requestTrace)}`).toHaveLength(briefCommand ? 0 : 1);
     if (!briefCommand) {
@@ -302,6 +304,12 @@ test.each([
     }
     expect(child.map(({ model, reasoning_effort }) => [model, ...(effort ? [reasoning_effort] : [])]), stderr).toEqual(expectedChildRequests);
     expect(child.every(({ messages }) => !hasInstruction(messages, "Subagent routing: the parent session orchestrates and consolidates"))).toBe(true);
+    expect(child.map(({ endpoint }) => endpoint), stderr).toEqual(
+      expectedChildRequests.map(() => extensionProvider && !disabledAmbient ? "/extension/v1/chat/completions" : "/v1/chat/completions"),
+    );
+    expect(requests.filter(({ endpoint }) => endpoint.startsWith("/extension/")), stderr).toEqual(
+      extensionProvider && !disabledAmbient ? child : [],
+    );
     const classifications = requests.filter(({ model }) => model === "classifier");
     expect(classifications).toHaveLength(expected === "routed" || classifierAnswer || (extensionProvider && disabledAmbient) ? 1 : 0);
     if (classifications.length) expect(JSON.stringify(classifications[0].messages)).toContain(brief);
