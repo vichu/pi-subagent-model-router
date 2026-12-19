@@ -419,6 +419,109 @@ test.each(["missing", "auth", "virtual", "extension provider", "thinking"])("abs
   expect(preview).toHaveBeenCalledTimes(1);
 });
 
+test("routes a verified extension provider when the child keeps ambient extensions enabled", async () => {
+  const fixture = await setup();
+  fixture.model.provider = "ollama-cloud";
+  fixture.model.id = "glm-5.3-flash";
+  await fixture.write(fixture.configFile, {
+    ...fixture.config,
+    classifiers: ["demo/classifier"],
+    routes: [{ ...fixture.config.routes[0], model: "ollama-cloud/glm-5.3-flash" }],
+    verified_extension_providers: ["ollama-cloud"],
+  });
+  Object.assign(fixture.registry, {
+    getAvailableOfType: vi.fn().mockResolvedValue([{ id: "classifier" }]),
+    classify: vi.fn().mockResolvedValue({ stopReason: "stop", answers: { fits: { type: "bool", probability: 1 } } }),
+  });
+  fixture.registry.getRegisteredProviderIds.mockReturnValue(["ollama-cloud"]);
+  preview.mockImplementation(async (input) => fixture.response({
+    model: input.model, tools: { disableAmbientExtensions: false },
+  }));
+  expect(await fixture.call()).toMatchObject({ model: "ollama-cloud/glm-5.3-flash:low" });
+  expect(decisionsOf(fixture).at(-1)).toMatchObject({ outcome: "routed", route: "example" });
+});
+
+test("rejects a verified extension provider when the child disables ambient extensions", async () => {
+  const fixture = await setup();
+  fixture.model.provider = "ollama-cloud";
+  fixture.model.id = "glm-5.3-flash";
+  await fixture.write(fixture.configFile, {
+    ...fixture.config,
+    routes: [{ ...fixture.config.routes[0], model: "ollama-cloud/glm-5.3-flash" }],
+    verified_extension_providers: ["ollama-cloud"],
+  });
+  fixture.registry.getRegisteredProviderIds.mockReturnValue(["ollama-cloud"]);
+  preview.mockImplementation(async (input) => fixture.response({
+    model: input.model, tools: { disableAmbientExtensions: true },
+  }));
+  expect(await fixture.call()).toEqual(nativeCall);
+  expect(decisionsOf(fixture).at(-1)).toMatchObject({
+    outcome: "skipped", reason: "worker_model_unusable", detail: "registered_provider",
+  });
+});
+
+test("rejects an unlisted registered provider even with ambient extensions enabled", async () => {
+  const fixture = await setup();
+  await fixture.write(fixture.configFile, { ...fixture.config, verified_extension_providers: ["ollama-cloud"] });
+  fixture.registry.getRegisteredProviderIds.mockReturnValue(["demo"]);
+  preview.mockImplementation(async (input) => fixture.response({
+    model: input.model, tools: { disableAmbientExtensions: false },
+  }));
+  expect(await fixture.call()).toEqual(nativeCall);
+  expect(decisionsOf(fixture).at(-1)).toMatchObject({
+    outcome: "skipped", reason: "worker_model_unusable", detail: "registered_provider",
+  });
+});
+
+test("keeps native provider routing unchanged when ambient extensions are disabled", async () => {
+  const fixture = await setup();
+  fixture.model.provider = "minimax";
+  fixture.model.id = "MiniMax-M3.1-Flash";
+  await fixture.write(fixture.configFile, {
+    ...fixture.config,
+    routes: [{ ...fixture.config.routes[0], model: "minimax/MiniMax-M3.1-Flash" }],
+  });
+  preview.mockImplementation(async (input) => fixture.response({
+    model: input.model, tools: { disableAmbientExtensions: true },
+  }));
+  expect(await fixture.call()).toMatchObject({ model: "minimax/MiniMax-M3.1-Flash:low" });
+});
+
+test("leaves an explicit model selection unchanged even for a verified extension provider", async () => {
+  const fixture = await setup();
+  fixture.model.provider = "ollama-cloud";
+  fixture.model.id = "glm-5.3-flash";
+  await fixture.write(fixture.configFile, {
+    ...fixture.config,
+    routes: [{ ...fixture.config.routes[0], model: "ollama-cloud/glm-5.3-flash" }],
+    verified_extension_providers: ["ollama-cloud"],
+  });
+  fixture.registry.getRegisteredProviderIds.mockReturnValue(["ollama-cloud"]);
+  const explicit = { ...nativeCall, model: "ollama-cloud/glm-5.3-flash:high" };
+  expect(await fixture.call(explicit)).toEqual(explicit);
+  expect(preview).not.toHaveBeenCalled();
+});
+
+test("skips a verified extension provider model that has no configured authentication", async () => {
+  const fixture = await setup();
+  fixture.model.provider = "ollama-cloud";
+  fixture.model.id = "glm-5.3-flash";
+  await fixture.write(fixture.configFile, {
+    ...fixture.config,
+    routes: [{ ...fixture.config.routes[0], model: "ollama-cloud/glm-5.3-flash" }],
+    verified_extension_providers: ["ollama-cloud"],
+  });
+  fixture.registry.getRegisteredProviderIds.mockReturnValue(["ollama-cloud"]);
+  fixture.registry.hasConfiguredAuth.mockReturnValue(false);
+  preview.mockImplementation(async (input) => fixture.response({
+    model: input.model, tools: { disableAmbientExtensions: false },
+  }));
+  expect(await fixture.call()).toEqual(nativeCall);
+  expect(decisionsOf(fixture).at(-1)).toMatchObject({
+    outcome: "skipped", reason: "worker_model_unusable", detail: "no_auth",
+  });
+});
+
 test.each([
   ["failure", false], ["different model", { model: "demo/other" }], ["different agent", { agent: { definitionDigest: "other" } }],
   ["diagnostic", { diagnostics: [{ severity: "error" }] }],

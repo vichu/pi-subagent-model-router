@@ -13,6 +13,8 @@ export type RouterConfig = {
   debug?: boolean;
   routing_model?: ModelChoice;
   classifiers: string[];
+  /** Extension-registered providers verified to be loaded by children when ambient extensions are enabled. parseConfig keeps a non-empty list only. */
+  verified_extension_providers?: string[];
   routes: Route[];
 };
 
@@ -65,11 +67,18 @@ export function parseConfig(json: string): RouterConfig {
   });
   const classifiers = config.classifiers ?? ["typesafe/jev-latest", "openai/gpt-6-luna"];
   if (!Array.isArray(classifiers) || classifiers.length > 4) throw new Error("config.classifiers must be an array of up to 4 classifier IDs");
+  const verifiedExtensionProviders = config.verified_extension_providers;
+  if (verifiedExtensionProviders !== undefined
+    && (!Array.isArray(verifiedExtensionProviders) || verifiedExtensionProviders.some((id) => typeof id !== "string" || !id.trim()))) {
+    throw new Error("config.verified_extension_providers must be an array of nonempty provider IDs");
+  }
+  const verifiedProviders = verifiedExtensionProviders === undefined ? [] : [...new Set(verifiedExtensionProviders.map((id) => id.trim()))];
   return {
     enabled: config.enabled ?? true,
     ...(config.debug ? { debug: true as const } : {}),
     routes,
     classifiers: classifiers.map((id, i) => modelId(id, `classifiers[${i}]`)),
     routing_model: config.routing_model === undefined ? undefined : choice(config.routing_model, "routing_model"),
+    ...(verifiedProviders.length ? { verified_extension_providers: verifiedProviders } : {}),
   };
 }

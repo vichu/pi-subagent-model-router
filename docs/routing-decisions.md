@@ -36,7 +36,7 @@ After each recorded decision, the footer shows the latest one, for example `Rout
 | `capability_ceiling` | A `pi-subagents` capability ceiling applies to the session. | None; routing resumes when no ceiling applies. |
 | `baseline_contract` | Preflight of the unchanged call failed or found a model pin, thinking ceiling, shadowed agent or error diagnostic. | Check the agent definition. |
 | `agent_pins_model` | The agent definition declares a non-Pi `runner`, `model`, `machine`, `launcher` or `fast`. | Remove that frontmatter key to allow routing. |
-| `worker_model_unusable` | The selected model is missing, unauthenticated, virtual, provided by a parent extension, or lacks the thinking level. | Choose a usable model in **Rubric and settings**. |
+| `worker_model_unusable` | The selected model is missing, unauthenticated, virtual, provided by an extension without a verified child-compatible provider entry, or lacks the thinking level. | Choose a usable model in **Rubric and settings**; for an extension provider, verify its extension loads in children and list it in `verified_extension_providers`. |
 | `candidate_contract_mismatch` | Preflight with the routed model differed from the unchanged call. | Check subagent settings and the agent definition; report it if it persists. |
 
 An `error` decision names the step that failed (for example `settings` or `routing`), never provider output.
