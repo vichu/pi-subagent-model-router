@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.9] - 2026-12-19
+
+### Fixed
+
+- Native routing can now use providers registered by Pi extensions. List provider IDs in `verified_extension_providers` after verifying that their extensions load in child agents. Listed providers are eligible only when the launch contract confirms that ambient extensions are enabled for the child. ([#45](https://github.com/vichu/pi-subagent-model-router/pull/45))
+- Integration tests now verify that a detached child contacts the verified provider’s endpoint and that a child with extensions disabled uses the parent model instead. ([#47](https://github.com/vichu/pi-subagent-model-router/pull/47))
+
 ## [0.5.8] - 2026-12-17
 
 ### Changed
@@ -171,7 +178,8 @@ Initial npm release, published manually from commit `e0bca90` before releases we
 - `/subagent-router` workspace with **Run a brief**, **Rubric and settings** (model and thinking dropdowns), **Session history** and **Router status**. The footer shows `Router: enabled` or `Router: disabled`.
 - A default routing matrix with coding complexity tiers and routes for CLI work, architecture and LaTeX.
 
-[Unreleased]: https://github.com/vichu/pi-subagent-model-router/compare/v0.5.8...HEAD
+[Unreleased]: https://github.com/vichu/pi-subagent-model-router/compare/v0.5.9...HEAD
+[0.5.9]: https://github.com/vichu/pi-subagent-model-router/compare/v0.5.8...v0.5.9
 [0.5.8]: https://github.com/vichu/pi-subagent-model-router/compare/v0.5.7...v0.5.8
 [0.5.7]: https://github.com/vichu/pi-subagent-model-router/compare/v0.5.6...v0.5.7
 [0.5.6]: https://github.com/vichu/pi-subagent-model-router/compare/v0.5.5...v0.5.6
