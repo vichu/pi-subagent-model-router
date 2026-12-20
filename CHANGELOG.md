@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.10] - 2026-12-20
+
+### Changed
+
+- Prompt guidance now scopes explicitly requested model and thinking overrides to the user's request; this is guidance, not runtime enforcement. ([#49](https://github.com/vichu/pi-subagent-model-router/pull/49))
+
 ## [0.5.9] - 2026-12-19
 
 ### Fixed
